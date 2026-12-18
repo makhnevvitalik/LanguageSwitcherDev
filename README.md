@@ -49,8 +49,9 @@ Language Switcher Dev requires macOS 14 or later.
 
 - Use the gear menu to change the interface language, enable **Open at Login**, or toggle **Show in Menu Bar**.
 - Closing the settings window leaves the app running. With **Open at Login** enabled, it starts in the background. If the menu bar icon is hidden or there is no room for it, open the app from **Applications** or Spotlight to return to settings.
-- Dev checks GitHub in the background at launch and every 24 hours while running. A blue dot on the menu bar icon signals an update. The orange Input Monitoring warning takes priority. The **Update available** link in the panel and settings window opens the release page. To check manually, choose **Settings → About… → Check for Updates**.
-- The release also includes a ZIP archive if you prefer to unzip the app manually and move it to **Applications**.
+- Dev checks GitHub in the background at launch and every 24 hours while running. A blue dot on the menu bar icon signals an update. The orange Input Monitoring warning takes priority. Choose **Update available** in the panel or settings window to open **About**. You can also choose **Settings → About… → Check for Updates**.
+- **Download Update…** downloads and verifies the DMG. Choose where to save it. Dev selects the saved image in Finder and quits. Open the image, drag the new copy into **Applications**, choose **Replace** if asked, then reopen Dev. You can also download the DMG from the release page linked in **About**.
+- If you are upgrading from Dev 1.1.0 or earlier, download the DMG from the release page in your browser for this update.
 - macOS may block the first launch because the app is distributed independently rather than through the App Store. If this happens, try opening the app once, then go to **System Settings → Privacy & Security**, find the security message for Language Switcher Dev, and select **Open Anyway**.
 - When using Fn/Globe, set its macOS action to **Do Nothing** under Keyboard settings so the system action does not conflict with Language Switcher Dev.
 
@@ -95,6 +96,10 @@ Once and Twice may use the same keys for different actions. In that case, the On
 
 In **Typed text** and **Last word**, use the mouse or standard keyboard shortcuts to select text for the action. With no selection, the shortcut acts on all tracked typed text or the last tracked word, depending on the mode. If the active app creates a selection itself, such as for autocomplete, the shortcut may still act on typed text. Menu actions always target the selection.
 
+### Publishing updates
+
+For each new stable release, increase both `MARKETING_VERSION` and `CURRENT_PROJECT_VERSION`. When repackaging the same tag, keep its build number. The release workflow signs the DMG manifest with the same certificate as the app.
+
 ### License
 
 Language Switcher Dev is source-available under the [MIT License with the Commons Clause License Condition v1.0](LICENSE). You may use, modify, and redistribute original or modified builds at no charge. Selling the software—including paid distribution through an app store—or a product or service whose value derives substantially from it is prohibited.
@@ -132,8 +137,9 @@ Language Switcher Dev требует macOS 14 или новее.
 
 - В меню шестерёнки можно выбрать **Язык**, включить **Запускать при входе** и управлять настройкой **Показывать в строке меню**.
 - После закрытия окна настроек приложение продолжает работать. Если включено открытие при входе, приложение запускается в фоне. Если значок скрыт или для него нет места, откройте приложение из папки **«Программы»** или через Spotlight, чтобы вернуться к настройкам.
-- Dev проверяет GitHub в фоне при запуске и каждые 24 часа, пока приложение запущено. Синяя точка на значке в строке меню сообщает о новой версии. При приостановке мониторинга ввода оранжевая точка имеет приоритет. Ссылка **Доступно обновление** в панели и окне настроек открывает страницу релиза. Для ручной проверки выберите **Настройки → О приложении… → Проверить обновления**.
-- В релиз также входит ZIP-архив: его можно распаковать вручную и переместить приложение в **Applications**.
+- Dev проверяет GitHub в фоне при запуске и каждые 24 часа, пока приложение запущено. Синяя точка на значке в строке меню сообщает о новой версии. При приостановке мониторинга ввода оранжевая точка имеет приоритет. Нажмите **Доступно обновление** в панели или окне настроек, чтобы открыть окно **«О приложении»**. Для ручной проверки выберите **Настройки → О приложении… → Проверить обновления**.
+- Кнопка **«Скачать обновление…»** скачивает и проверяет DMG. Выберите, куда его сохранить. Dev выделит сохранённый образ в Finder и завершит работу. Откройте образ, перетащите новую копию в «Программы», выберите «Заменить», если macOS спросит, и снова откройте Dev. DMG также можно скачать со страницы релиза по ссылке в окне «О приложении».
+- При переходе с Dev 1.1.0 или более ранней версии скачайте DMG для этого обновления со страницы релиза в браузере.
 - При первом запуске macOS может заблокировать приложение, поскольку оно распространяется самостоятельно, а не через App Store. В таком случае попробуйте один раз открыть приложение, затем перейдите в **Системные настройки → Конфиденциальность и безопасность**, найдите сообщение о Language Switcher Dev и выберите **Всё равно открыть**.
 - При использовании Fn/Globe установите для неё действие **Ничего не делать** в настройках клавиатуры macOS, чтобы системное действие не конфликтовало с Language Switcher Dev.
 
@@ -177,6 +183,10 @@ Language Switcher Dev требует macOS 14 или новее.
 - **Выделение** — выделенный текст.
 
 В режимах **Набранное** и **Последнее слово** сочетание обрабатывает текст, выделенный мышью или стандартными сочетаниями клавиш. Без выделения оно обрабатывает весь отслеживаемый набранный текст или последнее отслеживаемое слово в зависимости от режима. Когда приложение само выделяет текст, например при автодополнении, сочетание может обработать набранный текст. Действия из меню всегда применяются к выделению.
+
+### Публикация обновлений
+
+Для каждого нового стабильного релиза увеличьте `MARKETING_VERSION` и `CURRENT_PROJECT_VERSION`. При повторной упаковке того же тега сохраните номер сборки. CI подписывает манифест DMG тем же сертификатом, что и приложение.
 
 ### Лицензия
 

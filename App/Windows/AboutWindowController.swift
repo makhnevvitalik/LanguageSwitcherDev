@@ -13,28 +13,64 @@ import Combine
 import Foundation
 import LanguageSwitcherEdition
 import LanguageSwitcherMacOS
+import UniformTypeIdentifiers
 
 @MainActor
-final class AboutWindowController: NSObject, NSWindowDelegate {
+final class AboutWindowController: NSObject, NSWindowDelegate, NSOpenSavePanelDelegate {
+    private enum ManualCheck {
+        case idle
+        case checking(UUID)
+        case finished(ReleaseUpdateResult)
+
+        var isChecking: Bool {
+            if case .checking = self { return true }
+            return false
+        }
+    }
+
+    private struct Feedback {
+        let text: String
+        let color: NSColor
+    }
+
     private let identity: AppIdentity
     private let updates: GitHubReleaseChecker
+    private let installer: ReleaseUpdateInstaller
+    private let openURL: (URL) -> Void
     private var updateObservation: AnyCancellable?
+    private var installationObservation: AnyCancellable?
     private var aboutWindow: NSWindow?
+    private var content: AboutContent?
     private var returnToSource: (() -> Void)?
     private var licensesWindowController: LicensesAcknowledgementsWindowController?
-    private var updateButton: NSButton?
-    private var releaseButton: NSButton?
-    private var updateProgressIndicator: NSProgressIndicator?
-    private var updateStatusLabel: NSTextField?
-    private weak var contentStack: NSStackView?
-    init(identity: AppIdentity, updates: GitHubReleaseChecker) {
+    private var manualCheck: ManualCheck = .idle
+    private var displayedRelease: AvailableRelease?
+
+    init(identity: AppIdentity, updates: GitHubReleaseChecker, installer: ReleaseUpdateInstaller,
+         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         self.identity = identity
         self.updates = updates
+        self.installer = installer
+        self.openURL = openURL
         super.init()
         updateObservation = updates.$state.dropFirst().sink { [weak self] state in
-            guard let self, self.aboutWindow != nil else { return }
-            self.refreshUpdateControls(state: state)
+            guard let self, case let .finished(result) = state else { return }
+            if case .failure = result { return }
+            if case let .finished(previous) = self.manualCheck, previous != result {
+                self.manualCheck = .idle
+            }
+            self.refreshUpdateControls()
         }
+        installationObservation = installer.$state.dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if self.aboutWindow?.isVisible == true {
+                    self.refreshUpdateControls()
+                } else {
+                    self.installer.clearFailure()
+                }
+            }
     }
 
     func showWindow(returningTo source: (() -> Void)? = nil) {
@@ -42,7 +78,7 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
             aboutWindow = makeAboutWindow()
         }
         if let source { returnToSource = source }
-        refreshUpdateControls(state: updates.state)
+        refreshUpdateControls()
 
         NSApp.activate(ignoringOtherApps: true)
         if let aboutWindow {
@@ -51,6 +87,9 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        manualCheck = .idle
+        installer.cancel()
+        installer.clearFailure()
         guard let returnToSource else { return }
         self.returnToSource = nil
         DispatchQueue.main.async { [weak self] in
@@ -68,17 +107,14 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
         let updateButton = NSButton(title: localized("Check for Updates"), target: self,
                                     action: #selector(updateButtonPressed))
         let releaseButton = NSButton(title: "", target: self, action: #selector(openRelease))
+        let installButton = NSButton(title: "", target: self, action: #selector(installUpdate))
         let licensesButton = NSButton(title: localized("Licenses…"), target: self, action: #selector(showLicenses))
         let content = AboutContent(name: identity.productName, icon: NSApp.applicationIconImage,
             tagline: localized("Switch keyboard layouts and fix text typed in the wrong layout or case."),
             copyright: copyrightText, updateButton: updateButton, releaseButton: releaseButton,
-            gitHubButton: NSButton(title: "GitHub ↗", target: self, action: #selector(openGitHub)),
-            licensesButton: licensesButton, statusIdentifier: "AboutUpdateStatus")
-        self.updateButton = updateButton
-        self.releaseButton = releaseButton
-        updateProgressIndicator = content.progressIndicator
-        updateStatusLabel = content.statusLabel
-        contentStack = content.contentStack
+            installButton: installButton, gitHubButton: NSButton(title: "GitHub ↗", target: self, action: #selector(openGitHub)),
+            licensesButton: licensesButton)
+        self.content = content
 
         let window = AppStyle.InformationWindow(
             contentRect: NSRect(x: 0, y: 0, width: AppStyle.AboutLayout.width, height: 1),
@@ -100,7 +136,7 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
     @objc private func openGitHub() {
         returnToSource = nil
         aboutWindow?.close()
-        NSWorkspace.shared.open(identity.repositoryURL)
+        openURL(identity.repositoryURL)
     }
 
     @objc private func showLicenses() {
@@ -111,47 +147,135 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
     }
 
     @objc private func updateButtonPressed() {
-        updates.check()
+        guard !manualCheck.isChecking, installer.state.activeRelease == nil else { return }
+        let request = UUID()
+        manualCheck = .checking(request)
+        installer.clearFailure()
+        refreshUpdateControls()
+        updates.check { [weak self] result in
+            guard let self, case let .checking(activeRequest) = self.manualCheck, activeRequest == request else { return }
+            self.manualCheck = .finished(result)
+            self.refreshUpdateControls()
+        }
+    }
+
+    @objc private func installUpdate() {
+        guard let release = displayedRelease, installer.install(release, chooseDestination: { [weak self] name in
+            await self?.chooseUpdateDestination(named: name)
+        }) else { return }
+        manualCheck = .idle
+        refreshUpdateControls()
+    }
+
+    private func chooseUpdateDestination(named name: String) async -> URL? {
+        guard let aboutWindow, aboutWindow.isVisible, !Task.isCancelled else { return nil }
+        let panel = NSSavePanel()
+        panel.delegate = self
+        panel.title = localized("Save Update")
+        panel.prompt = localized("Save")
+        panel.allowedContentTypes = [.diskImage]
+        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.nameFieldStringValue = name
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(returning: nil); return }
+                panel.beginSheetModal(for: aboutWindow) { response in
+                    continuation.resume(returning: response == .OK ? panel.url : nil)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in panel.cancel(nil) }
+        }
+    }
+
+    func panel(_ sender: Any, validate url: URL) throws {
+        guard !FileManager.default.fileExists(atPath: url.path) else {
+            throw CocoaError(.fileWriteFileExists, userInfo: [
+                NSLocalizedDescriptionKey: localized("A file with this name already exists. Choose a different name.")
+            ])
+        }
     }
 
     @objc private func openRelease() {
-        guard let release = updates.availableRelease else { return }
-        NSWorkspace.shared.open(release.url)
+        guard let release = displayedRelease else { return }
+        openURL(release.url)
     }
 
-    private func refreshUpdateControls(state: GitHubReleaseChecker.State) {
-        let checking: Bool
-        if case .checking = state { checking = true } else { checking = false }
-        let release = updates.availableRelease
-        updateButton?.title = localized(checking ? "Checking…" : "Check for Updates")
-        updateButton?.isEnabled = !checking
-        let releaseTitle = release.map { localizedFormat("%@ is available", $0.tag) }
-        releaseButton?.title = releaseTitle.map { $0 + " ↗" } ?? ""
-        releaseButton?.toolTip = releaseTitle
-        releaseButton?.setAccessibilityLabel(releaseTitle)
-        releaseButton?.setAccessibilityHelp(localized("View Release"))
-        releaseButton?.isHidden = release == nil
+    private func refreshUpdateControls() {
+        guard let content else { return }
+        let activeRelease = installer.state.activeRelease
+        let release = activeRelease ?? updates.availableRelease
+        displayedRelease = release
 
-        let status: String
-        switch state {
-        case .finished(.upToDate):
-            updateStatusLabel?.textColor = AppStyle.Color.success
-            status = localized("You’re up to date.")
-        case .finished(.notPublished):
-            updateStatusLabel?.textColor = .secondaryLabelColor
-            status = localized("The repository or a public release has not been published yet.")
-        case let .finished(.failure(failure)):
-            updateStatusLabel?.textColor = .systemRed
-            status = updateFailureText(failure)
-        case .idle, .checking, .finished(.updateAvailable):
-            updateStatusLabel?.textColor = .secondaryLabelColor
-            status = checking && release == nil ? localized("Checking GitHub for updates…") : ""
+        let releaseTitle = release.map { localizedFormat("%@ is available", $0.tag) }
+        content.releaseButton.title = releaseTitle.map { $0 + " ↗" } ?? ""
+        content.releaseButton.toolTip = releaseTitle
+        content.releaseButton.setAccessibilityLabel(releaseTitle)
+        content.releaseButton.setAccessibilityHelp(localized("View Release"))
+
+        let canInstall = release?.canInstall == true
+        content.updateButton.title = localized(manualCheck.isChecking ? "Checking…" : "Check for Updates")
+        content.updateButton.keyEquivalent = canInstall || manualCheck.isChecking ? "" : "\r"
+        // Keep the initiating button in the key-view loop while its action is in progress.
+        content.updateButton.isEnabled = activeRelease == nil
+        show(manualFeedback, in: content.statusLabel)
+
+        content.installButton.isHidden = !canInstall
+        content.installButton.isEnabled = canInstall
+        let installTitle: String
+        switch installer.state {
+        case .downloading: installTitle = "Downloading…"
+        case .choosingDestination: installTitle = "Saving…"
+        case .idle, .failed: installTitle = "Download Update…"
         }
-        updateStatusLabel?.isHidden = release != nil && status.isEmpty
-        updateProgressIndicator?.isHidden = !checking
-        if checking { updateProgressIndicator?.startAnimation(nil) }
-        else { updateProgressIndicator?.stopAnimation(nil) }
-        setUpdateStatusText(status)
+        content.installButton.title = localized(installTitle)
+        let feedback = installationFeedback(canInstall: canInstall)
+        show(feedback, in: content.installationLabel)
+        content.showRelease(release != nil, showingFeedback: feedback != nil)
+
+        if let aboutWindow {
+            AppStyle.sizeAboutWindow(aboutWindow, to: content.contentStack)
+        }
+    }
+
+    private func show(_ feedback: Feedback?, in label: NSTextField) {
+        label.stringValue = feedback?.text ?? ""
+        label.toolTip = feedback?.text
+        label.textColor = feedback?.color ?? .secondaryLabelColor
+        label.isHidden = feedback == nil
+    }
+
+    private func installationFeedback(canInstall: Bool) -> Feedback? {
+        if case let .failed(release, failure) = installer.state {
+            let message: String
+            switch failure {
+            case .verification: message = localizedFormat("Could not verify the update to version %@.", release.tag)
+            case .download: message = localizedFormat("Could not download version %@.", release.tag)
+            case .saveDiskImage:
+                message = localizedFormat("Could not save the disk image for version %@. Try a different file name or folder.",
+                                          release.tag)
+            }
+            return Feedback(text: message, color: AppStyle.Color.error)
+        }
+        guard canInstall else { return nil }
+        return Feedback(
+            text: localized("After you save the DMG file, Language Switcher will quit. Open this file in Finder and follow the instructions."),
+            color: AppStyle.Color.stateDetailText
+        )
+    }
+
+    private var manualFeedback: Feedback? {
+        switch manualCheck {
+        case .finished(.upToDate):
+            return Feedback(text: localized("You’re up to date."), color: AppStyle.Color.success)
+        case .finished(.notPublished):
+            return Feedback(text: localized("The repository or a public release has not been published yet."),
+                            color: .secondaryLabelColor)
+        case let .finished(.failure(failure)):
+            return Feedback(text: updateFailureText(failure), color: AppStyle.Color.error)
+        case .idle, .checking, .finished(.updateAvailable):
+            return nil
+        }
     }
 
     private func updateFailureText(_ failure: ReleaseUpdateFailure) -> String {
@@ -168,14 +292,6 @@ final class AboutWindowController: NSObject, NSWindowDelegate {
             return localized("GitHub’s request limit was reached. Please try again later.")
         case let .http(status):
             return localizedFormat("GitHub returned HTTP %d.", status)
-        }
-    }
-
-    private func setUpdateStatusText(_ text: String) {
-        updateStatusLabel?.stringValue = text
-        updateStatusLabel?.toolTip = text.isEmpty ? nil : text
-        if let aboutWindow, let contentStack {
-            AppStyle.sizeAboutWindow(aboutWindow, to: contentStack)
         }
     }
 }

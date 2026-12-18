@@ -4,6 +4,7 @@
 import Foundation
 import LanguageSwitcherApplication
 import LanguageSwitcherDomain
+import LanguageSwitcherEdition
 import LanguageSwitcherLexicon
 import LanguageSwitcherMacOS
 import LanguageSwitcherDevEdition
@@ -11,6 +12,20 @@ import LanguageSwitcherDevEdition
 @MainActor
 enum AppCompositionRoot {
     static let identity = DevEdition.identity
+
+    static func makeReleaseChecker(identity: AppIdentity) -> GitHubReleaseChecker {
+        GitHubReleaseChecker(apiURL: identity.latestReleaseAPIURL, releaseURL: identity.latestReleaseURL,
+                             userAgent: identity.productName, installableAssetStem: identity.repositoryURL.lastPathComponent)
+    }
+
+    static func makeReleaseInstaller(identity: AppIdentity, quit: @escaping () -> Void) -> ReleaseUpdateInstaller {
+        ReleaseUpdateInstaller(repositoryURL: identity.repositoryURL,
+                               assetStem: identity.repositoryURL.lastPathComponent,
+                               bundleIdentifier: "com.makhnevvitalik.LanguageSwitcherDev",
+                               certificateSHA1: "4736B8B4C27DCF7A9167A52478EFED68B68A2F2D",
+                               certificateSHA256: "966A83839B319D72CBB802AFA78688CF3B86B9F04C1D32DDE502EFCEC7330E1E",
+                               quit: quit)
+    }
 
     static func makeAppController() -> AppController {
         let inputSourceRepository = TISInputSourceRepository()
